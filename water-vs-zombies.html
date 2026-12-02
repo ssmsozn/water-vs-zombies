@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#172b20">
+<title>Water vs Zombies</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+html{min-height:100%;background:#172b20}
+body{
+  margin:0;
+  min-height:100vh;
+  padding:env(safe-area-inset-top) 8px env(safe-area-inset-bottom);
+  background:#172b20;
+  color:white;
+  font-family:Arial,sans-serif;
+  text-align:center;
+}
+h1{margin:12px}
+#stats{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:10px}
+.stat{background:#263d30;padding:10px;border-radius:10px}
+canvas{
+  background:#70b94a;
+  border:4px solid #26432d;
+  display:block;
+  margin:auto;
+  width:min(100%,800px);
+  height:auto;
+  touch-action:none;
+}
+#controls{display:flex;justify-content:center;gap:35px;align-items:center;margin:15px auto;flex-wrap:wrap}
+#joystick{width:150px;height:150px;border-radius:50%;background:#354c5a;border:4px solid #78909c;position:relative;touch-action:none}
+#stick{width:55px;height:55px;border-radius:50%;background:#90caf9;border:3px solid white;position:absolute;left:45px;top:45px;pointer-events:none}
+#buttons{display:flex;flex-direction:column}
+button{background:#2388d9;color:white;border:0;padding:12px 18px;border-radius:10px;font-size:16px;cursor:pointer;margin:5px;min-height:44px;touch-action:manipulation}
+button:hover{filter:brightness(1.15)}
+#overlay{position:fixed;inset:0;background:#000b;display:none;justify-content:center;align-items:center;z-index:10;padding:16px}
+.panel{background:#263d30;padding:25px;border-radius:15px;max-width:450px;width:90%;max-height:85vh;overflow:auto}
+small{color:#d5e8d5}
+@media(max-width:600px){
+  h1{font-size:23px}
+  #stats{gap:6px}
+  .stat{padding:8px;font-size:14px}
+  #controls{flex-direction:column;gap:12px}
+  #buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;max-width:420px}
+  #buttons button{margin:3px;padding:10px 8px;font-size:14px}
+}
+</style>
+</head>
+<body>
+
+<h1>💦 Water vs Zombies 🧟</h1>
+
+<div id="stats">
+<div class="stat">⭐ Score: <span id="score">0</span></div>
+<div class="stat">🪙 Zomcoin: <span id="coins">0</span></div>
+<div class="stat">🌊 Wave: <span id="wave">1</span></div>
+<div class="stat">💧 Special: <span id="special">10</span></div>
+</div>
+
+<canvas id="game" width="800" height="500"></canvas>
+
+<div id="controls">
+<div>
+<div id="joystick"><div id="stick"></div></div>
+<small>Движение и прицел</small>
+</div>
+<div id="buttons">
+<button id="shootBtn">💦 СТРЕЛЯТЬ</button>
+<button id="specialBtn">🌊 Спецвода (5🪙)</button>
+<button onclick="openShop()">🛒 Магазин</button>
+<button onclick="openSettings()">⚙️ Настройки</button>
+<button onclick="togglePause()">⏸ Пауза</button>
+<button onclick="restartGame()">🔄 Перезапуск</button>
+</div>
+</div>
+
+<div id="overlay">
+<div class="panel" id="panel"></div>
+</div>
+
+<script>
+const tg = window.Telegram?.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+  tg.setHeaderColor("#172b20");
+  tg.setBackgroundColor("#172b20");
+}
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let score=0,coins=0,wave=1;
+let specialCharges=10;
+let paused=false,gameOver=false;
+let lastTime=0,spawnTimer=0;
+let aimAngle=0;
+let sensitivity=1;
+let autoAim=true;
+let joystickActive=false;
+let joyX=0,joyY=0;
+
+let waveBannerTime=0;
+let waveBannerText="";
+
+const player={x:400,y:250,r:17,speed:210};
+
+let zombies=[],bullets=[],zones=[],trees=[],grass=[];
+let weapon="Splash Starter";
+
+const weapons={
+ "Splash Starter":{cost:0,size:5,speed:390,count:1,spread:0},
+ "Aqua Burst":{cost:15,size:6,speed:450,count:1,spread:0},
+ "Triple Splash":{cost:30,size:7,speed:420,count:3,spread:.15},
+ "Mega Splash":{cost:50,size:8,speed:480,count:1,spread:0}
+};
+
+let owned={"Splash Starter":true};
+
+function rand(a,b){return Math.random()*(b-a)+a}
+
+for(let i=0;i<35;i++)
+ trees.push({x:rand(20,780),y:rand(20,480),r:rand(15,27)});
+
+for(let i=0;i<180;i++)
+ grass.push({x:rand(0,800),y:rand(0,500)});
+
+function drawWorld(){
+ ctx.fillStyle="#70b94a";
+ ctx.fillRect(0,0,800,500);
+
+ ctx.strokeStyle="#519139";
+ ctx.lineWidth=2;
+
+ grass.forEach(g=>{
+  ctx.beginPath();
+  ctx.moveTo(g.x,g.y);
+  ctx.lineTo(g.x+4,g.y-6);
+  ctx.stroke();
+ });
+
+ trees.forEach(t=>{
+  ctx.fillStyle="#6a4128";
+  ctx.fillRect(t.x-5,t.y,10,20);
+
+  ctx.fillStyle="#237a38";
+  ctx.beginPath();
+  ctx.arc(t.x,t.y,t.r,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#38994b";
+  ctx.beginPath();
+  ctx.arc(t.x-5,t.y-5,t.r*.65,0,Math.PI*2);
+  ctx.fill();
+ });
+}
+
+function drawPlayer(){
+ ctx.save();
+ ctx.translate(player.x,player.y);
+
+ ctx.fillStyle="#3789e6";
+ ctx.beginPath();
+ ctx.arc(0,0,player.r,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#f1c49b";
+ ctx.beginPath();
+ ctx.arc(0,-5,9,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.rotate(aimAngle);
+ ctx.fillStyle="#e1e1e1";
+ ctx.fillRect(7,-4,22,8);
+ ctx.fillStyle="#4b5964";
+ ctx.fillRect(20,-3,12,5);
+
+ ctx.restore();
+
+ const tx=player.x+Math.cos(aimAngle)*90;
+ const ty=player.y+Math.sin(aimAngle)*90;
+
+ ctx.strokeStyle="white";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.arc(tx,ty,10,0,Math.PI*2);
+ ctx.moveTo(tx-14,ty);ctx.lineTo(tx+14,ty);
+ ctx.moveTo(tx,ty-14);ctx.lineTo(tx,ty+14);
+ ctx.stroke();
+}
+
+function drawZombies(){
+ zombies.forEach(z=>{
+  ctx.fillStyle="#55a344";
+  ctx.beginPath();
+  ctx.arc(z.x,z.y,z.r,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="#294a2b";
+  ctx.beginPath();
+  ctx.arc(z.x-5,z.y-3,3,0,Math.PI*2);
+  ctx.arc(z.x+5,z.y-3,3,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.strokeStyle="#28422a";
+  ctx.beginPath();
+  ctx.arc(z.x,z.y+4,5,0,Math.PI);
+  ctx.stroke();
+ });
+}
+
+function drawBullets(){
+ bullets.forEach(b=>{
+  ctx.fillStyle="#b9f1ff";
+  ctx.beginPath();
+  ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+  ctx.fill();
+ });
+}
+
+function drawZones(){
+ zones.forEach(z=>{
+  ctx.fillStyle="rgba(90,220,255,.35)";
+  ctx.strokeStyle="#c6f7ff";
+  ctx.lineWidth=3;
+  ctx.beginPath();
+  ctx.arc(z.x,z.y,z.r,0,Math.PI*2);
+  ctx.fill();
+  ctx.stroke();
+ });
+}
+
+function drawWaveBanner(){
+ if(waveBannerTime<=0)return;
+
+ ctx.save();
+ let alpha=Math.min(1,waveBannerTime);
+ ctx.globalAlpha=alpha;
+ ctx.fillStyle="rgba(0,0,0,.65)";
+ ctx.fillRect(180,170,440,140);
+ ctx.strokeStyle="#ffffff";
+ ctx.lineWidth=3;
+ ctx.strokeRect(180,170,440,140);
+ ctx.textAlign="center";
+ ctx.textBaseline="middle";
+ ctx.font="bold 48px Arial";
+ ctx.fillStyle="#ffffff";
+ ctx.fillText(waveBannerText,400,225);
+ ctx.font="bold 24px Arial";
+ ctx.fillStyle="#b9f1ff";
+ ctx.fillText("Приготовься!",400,275);
+ ctx.restore();
+}
+
+function draw(){
+ drawWorld();
+ drawZones();
+ drawZombies();
+ drawBullets();
+ drawPlayer();
+ drawWaveBanner();
+}
+
+function spawnZombie(){
+ let side=Math.floor(Math.random()*4);
+ let x,y;
+ if(side===0){x=rand(0,800);y=-15}
+ else if(side===1){x=rand(0,800);y=515}
+ else if(side===2){x=-15;y=rand(0,500)}
+ else{x=815;y=rand(0,500)}
+ let speed=35+wave*8;
+ if(wave===5)speed*=3.2;
+ zombies.push({x,y,r:rand(13,20),speed});
+}
+
+function shoot(){
+ if(paused||gameOver)return;
+ let w=weapons[weapon];
+ for(let i=0;i<w.count;i++){
+  let offset=w.count===1?0:(i-(w.count-1)/2)*w.spread;
+  bullets.push({
+   x:player.x+Math.cos(aimAngle)*22,
+   y:player.y+Math.sin(aimAngle)*22,
+   angle:aimAngle+offset,
+   speed:w.speed,
+   r:w.size
+  });
+ }
+}
+
+function useSpecial(){
+ if(paused||gameOver)return;
+ if(specialCharges<=0||coins<5)return;
+ coins-=5;
+ specialCharges--;
+ zones.push({x:player.x,y:player.y,r:65,life:3});
+ updateStats();
+}
+
+function update(dt){
+ if(paused||gameOver)return;
+
+ if(waveBannerTime>0){
+  waveBannerTime-=dt;
+  if(waveBannerTime<0)waveBannerTime=0;
+ }
+
+ if(autoAim&&zombies.length){
+  let nearest=null,min=Infinity;
+  zombies.forEach(z=>{
+   let d=Math.hypot(z.x-player.x,z.y-player.y);
+   if(d<min){min=d;nearest=z}
+  });
+  if(nearest){
+   let target=Math.atan2(nearest.y-player.y,nearest.x-player.x);
+   let diff=target-aimAngle;
+   while(diff>Math.PI)diff-=Math.PI*2;
+   while(diff<-Math.PI)diff+=Math.PI*2;
+   aimAngle+=diff*.018;
+  }
+ }
+
+ if(joystickActive){
+  player.x+=joyX*player.speed*dt*sensitivity;
+  player.y+=joyY*player.speed*dt*sensitivity;
+  if(Math.abs(joyX)+Math.abs(joyY)>.05)
+   aimAngle=Math.atan2(joyY,joyX);
+ }
+
+ player.x=Math.max(18,Math.min(782,player.x));
+ player.y=Math.max(18,Math.min(482,player.y));
+
+ zombies.forEach(z=>{
+  let dx=player.x-z.x;
+  let dy=player.y-z.y;
+  let d=Math.hypot(dx,dy)||1;
+  z.x+=dx/d*z.speed*dt;
+  z.y+=dy/d*z.speed*dt;
+  if(d<player.r+z.r){
+   gameOver=true;
+   showGameOver();
+  }
+ });
+
+ bullets.forEach(b=>{
+  b.x+=Math.cos(b.angle)*b.speed*dt;
+  b.y+=Math.sin(b.angle)*b.speed*dt;
+ });
+
+ bullets=bullets.filter(b=>
+  b.x>-30&&b.x<830&&b.y>-30&&b.y<530
+ );
+
+ for(let i=zombies.length-1;i>=0;i--){
+  let z=zombies[i],hit=false;
+  for(let j=bullets.length-1;j>=0;j--){
+   let b=bullets[j];
+   if(Math.hypot(z.x-b.x,z.y-b.y)<z.r+b.r){
+    bullets.splice(j,1);
+    hit=true;
+    break;
+   }
+  }
+  if(!hit){
+   for(let zone of zones){
+    if(Math.hypot(z.x-zone.x,z.y-zone.y)<zone.r){
+     hit=true;
+     break;
+    }
+   }
+  }
+  if(hit){
+   zombies.splice(i,1);
+   score+=10;
+   coins+=1;
+  }
+ }
+
+ zones.forEach(z=>z.life-=dt);
+ zones=zones.filter(z=>z.life>0);
+
+ let nextWave=0;
+ if(wave===1&&score>=100)nextWave=2;
+ if(wave===2&&score>=250)nextWave=3;
+ if(wave===3&&score>=350)nextWave=4;
+ if(wave===4&&score>=450)nextWave=5;
+
+ if(nextWave){
+  wave=nextWave;
+  spawnTimer=0;
+  specialCharges=10;
+  waveBannerText="ВОЛНА "+wave+"!";
+  waveBannerTime=3;
+  paused=true;
+  setTimeout(()=>{
+   if(!gameOver)paused=false;
+  },5000);
+ }
+
+ let spawnRate=Math.max(1000,2500-(wave-1)*300);
+ if(wave===5)spawnRate=350;
+ spawnTimer+=dt*1000;
+
+ if(spawnTimer>=spawnRate){
+  spawnTimer=0;
+  spawnZombie();
+  let extraSpawnChance=Math.min(.35,.08+(wave-1)*.07);
+  if(wave===5)extraSpawnChance=.90;
+  if(Math.random()<extraSpawnChance)spawnZombie();
+  if(wave>=3&&wave!==5){
+   let extra=.10+(wave-3)*.05;
+   if(Math.random()<extra)spawnZombie();
+  }
+ }
+ updateStats();
+}
+
+function updateStats(){
+ document.getElementById("score").textContent=score;
+ document.getElementById("coins").textContent=coins;
+ document.getElementById("wave").textContent=wave;
+ document.getElementById("special").textContent=specialCharges;
+}
+
+function loop(time){
+ let dt=Math.min((time-lastTime)/1000,.05);
+ lastTime=time;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+const joystick=document.getElementById("joystick");
+const stick=document.getElementById("stick");
+
+function moveStick(e){
+ const rect=joystick.getBoundingClientRect();
+ const cx=rect.width/2,cy=rect.height/2;
+ let dx=e.clientX-rect.left-cx;
+ let dy=e.clientY-rect.top-cy;
+ const max=45;
+ let d=Math.hypot(dx,dy);
+ if(d>max){dx=dx/d*max;dy=dy/d*max}
+ joyX=dx/max;
+ joyY=dy/max;
+ stick.style.left=(cx-27.5+dx)+"px";
+ stick.style.top=(cy-27.5+dy)+"px";
+}
+
+joystick.addEventListener("pointerdown",e=>{
+ joystickActive=true;
+ joystick.setPointerCapture(e.pointerId);
+ moveStick(e);
+});
+joystick.addEventListener("pointermove",e=>{
+ if(joystickActive)moveStick(e);
+});
+function resetStick(){
+ joystickActive=false;
+ joyX=0;joyY=0;
+ stick.style.left="45px";
+ stick.style.top="45px";
+}
+joystick.addEventListener("pointerup",resetStick);
+joystick.addEventListener("pointercancel",resetStick);
+
+document.getElementById("shootBtn").addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ shoot();
+});
+document.getElementById("specialBtn").addEventListener("click",useSpecial);
+
+const keys={};
+window.addEventListener("keydown",e=>{
+ keys[e.key.toLowerCase()]=true;
+ if(e.key===" "){e.preventDefault();shoot()}
+});
+window.addEventListener("keyup",e=>{
+ keys[e.key.toLowerCase()]=false;
+});
+
+function keyboardUpdate(){
+ if(paused||gameOver)return;
+ let dx=0,dy=0;
+ if(keys["w"]||keys["arrowup"])dy--;
+ if(keys["s"]||keys["arrowdown"])dy++;
+ if(keys["a"]||keys["arrowleft"])dx--;
+ if(keys["d"]||keys["arrowright"])dx++;
+ if(dx||dy){
+  let d=Math.hypot(dx,dy);
+  dx/=d;dy/=d;
+  player.x+=dx*player.speed/60*sensitivity;
+  player.y+=dy*player.speed/60*sensitivity;
+  aimAngle=Math.atan2(dy,dx);
+ }
+}
+setInterval(keyboardUpdate,16);
+
+const overlay=document.getElementById("overlay");
+const panel=document.getElementById("panel");
+
+function showPanel(html){
+ paused=true;
+ overlay.style.display="flex";
+ panel.innerHTML=html;
+}
+function closePanel(){
+ overlay.style.display="none";
+ paused=false;
+}
+function openShop(){
+ showPanel(`
+ <h2>🛒 Магазин</h2>
+ <p>У тебя ${coins} Zomcoin</p>
+ <h3>Оружие</h3>
+ ${Object.entries(weapons).map(([name,w])=>`
+ <div style="margin:10px">
+ <b>${name}</b> — ${w.cost}🪙
+ <button onclick="buyWeapon('${name}')">${owned[name]?'Выбрать':'Купить'}</button>
+ </div>
+ `).join("")}
+ <hr>
+ <h3>Спецвода</h3>
+ <p>10 зарядов — 50 Zomcoin</p>
+ <button onclick="buySpecial()">Купить 10 зарядов</button>
+ <br>
+ <button onclick="closePanel()">Закрыть</button>
+ `);
+}
+function buyWeapon(name){
+ let w=weapons[name];
+ if(owned[name]){weapon=name;openShop();return}
+ if(coins>=w.cost){
+  coins-=w.cost;
+  owned[name]=true;
+  weapon=name;
+  updateStats();
+  openShop();
+ }
+}
+function buySpecial(){
+ if(coins>=50){
+  coins-=50;
+  specialCharges+=10;
+  updateStats();
+  openShop();
+ }
+}
+function openSettings(){
+ showPanel(`
+ <h2>⚙️ Настройки</h2>
+ <p>Чувствительность</p>
+ <input type="range" min=".3" max="2" step=".1"
+ value="${sensitivity}" oninput="sensitivity=Number(this.value)">
+ <p>Автоприцел</p>
+ <button onclick="autoAim=!autoAim;openSettings()">${autoAim?'Выключить':'Включить'}</button>
+ <p>Автоприцел: ${autoAim?'ВКЛ':'ВЫКЛ'}</p>
+ <button onclick="closePanel()">Закрыть</button>
+ `);
+}
+function togglePause(){
+ if(gameOver)return;
+ paused=!paused;
+ if(paused){
+  showPanel(`
+  <h2>⏸ Пауза</h2>
+  <button onclick="closePanel()">Продолжить</button>
+  <button onclick="restartGame()">Перезапуск</button>
+  `);
+ }else{
+  closePanel();
+ }
+}
+function showGameOver(){
+ showPanel(`
+ <h2>🧟 Игра окончена!</h2>
+ <p>Score: ${score}</p>
+ <p>Zomcoin: ${coins}</p>
+ <p>Wave: ${wave}</p>
+ <button onclick="restartGame()">🔄 Играть снова</button>
+ `);
+}
+function restartGame(){
+ score=0;
+ coins=0;
+ wave=1;
+ specialCharges=10;
+ weapon="Splash Starter";
+ owned={"Splash Starter":true};
+ zombies=[];
+ bullets=[];
+ zones=[];
+ spawnTimer=0;
+ waveBannerTime=0;
+ waveBannerText="";
+ paused=false;
+ gameOver=false;
+ player.x=400;
+ player.y=250;
+ aimAngle=0;
+ overlay.style.display="none";
+ updateStats();
+}
+</script>
+</body>
+</html>
